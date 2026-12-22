@@ -1,0 +1,61 @@
+name: Build Win-Font-Control-10-11
+
+on:
+  workflow_dispatch:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: write
+  issues: read
+
+jobs:
+  generate-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate app files via Gemini API (if missing)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "app.py")) {
+            $prompt = @"
+          Create a clean Windows desktop Python GUI app using tkinter called app.py for Win-Font-Control-10-11.
+          Include:
+          - Controls to view and change Windows font/UI preferences safely with backup/restore JSON support
+          - Clear status messages and Arabic/English labels
+          - No markdown fences, output only valid Python code.
+          "@
+            $body = @{
+              contents = @(@{ parts = @(@{ text = $prompt }) })
+            } | ConvertTo-Json -Depth 5
+
+            $res = Invoke-RestMethod -Method Post `
+              -Uri "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$env:GEMINI_API_KEY" `
+              -ContentType "application/json" `
+              -Body $body
+
+            $code =$res.candidates[0].content.parts[0].text
+            $code =$code -replace '^```python\s*', '' -replace '^```\s*', '' -replace '```\s*$', ''
+            Set-Content -Path "app.py" -Value $code -Encoding UTF8
+          }
+
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+
+      - name: Build EXE
+        run: pyinstaller --noconfirm --onefile --windowed --name Win-Font-Control-10-11 app.py
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Win-Font-Control-10-11-exe
+          path: dist/Win-Font-Control-10-11.exe
