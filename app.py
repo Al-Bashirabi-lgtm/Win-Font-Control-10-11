@@ -6,41 +6,82 @@ import platform
 import subprocess
 import datetime
 import winreg
+from ctypes import wintypes
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser, font, filedialog
 
 # ----------------------------------------------------------------------
-# 1. نظام اللغات والترجمة (Localization)
+# 1. ثوابت Windows API وهياكل الخطوط (Real Engine Constants)
+# ----------------------------------------------------------------------
+LF_FACESIZE = 32
+SPI_GETNONCLIENTMETRICS = 0x0029
+SPI_SETNONCLIENTMETRICS = 0x002A
+SPI_GETICONTITLELOGFONT = 0x001F
+SPI_SETICONTITLELOGFONT = 0x0022
+SPIF_UPDATEINIFILE = 0x01
+SPIF_SENDCHANGE = 0x02
+
+HWND_BROADCAST = 0xFFFF
+WM_SETTINGCHANGE = 0x001A
+SMTO_ABORTIFHUNG = 0x0002
+
+
+class LOGFONTW(ctypes.Structure):
+    _fields_ = [
+        ("lfHeight", wintypes.LONG),
+        ("lfWidth", wintypes.LONG),
+        ("lfEscapement", wintypes.LONG),
+        ("lfOrientation", wintypes.LONG),
+        ("lfWeight", wintypes.LONG),
+        ("lfItalic", wintypes.BYTE),
+        ("lfUnderline", wintypes.BYTE),
+        ("lfStrikeOut", wintypes.BYTE),
+        ("lfCharSet", wintypes.BYTE),
+        ("lfOutPrecision", wintypes.BYTE),
+        ("lfClipPrecision", wintypes.BYTE),
+        ("lfQuality", wintypes.BYTE),
+        ("lfPitchAndFamily", wintypes.BYTE),
+        ("lfFaceName", wintypes.WCHAR * LF_FACESIZE),
+    ]
+
+
+class NONCLIENTMETRICSW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("iBorderWidth", ctypes.c_int),
+        ("iScrollWidth", ctypes.c_int),
+        ("iScrollHeight", ctypes.c_int),
+        ("iCaptionWidth", ctypes.c_int),
+        ("iCaptionHeight", ctypes.c_int),
+        ("lfCaptionFont", LOGFONTW),
+        ("iSmCaptionWidth", ctypes.c_int),
+        ("iSmCaptionHeight", ctypes.c_int),
+        ("lfSmCaptionFont", LOGFONTW),
+        ("iMenuWidth", ctypes.c_int),
+        ("iMenuHeight", ctypes.c_int),
+        ("lfMenuFont", LOGFONTW),
+        ("lfStatusFont", LOGFONTW),
+        ("lfMessageFont", LOGFONTW),
+        ("iPaddedBorderWidth", ctypes.c_int),
+    ]
+
+
+# ----------------------------------------------------------------------
+# 2. نظام اللغات والترجمة (Localization)
 # ----------------------------------------------------------------------
 TRANSLATIONS = {
     "ar": {
         "title": "Win Font Control 10/11",
-        "subtitle": "تخصيص مظهر وخطوط Windows",
+        "subtitle": "تخصيص مظهر وخطوط Windows (محرك حقيقي)",
         "free_badge": "مجاني بالكامل FREE",
         "lang_btn": "English",
         "theme_light": "وضع فاتح",
         "theme_dark": "وضع داكن",
         "sys_info_title": "لوحة معلومات النظام",
-        "os_name": "نظام التشغيل:",
-        "os_ver": "الإصدار:",
-        "os_build": "رقم البناء:",
-        "arch": "المعمارية:",
-        "admin_status": "صلاحيات المسؤول:",
-        "admin_yes": "مسؤول (Admin)",
-        "admin_no": "مستخدم عادي",
-        "backup_status": "حالة النسخ الاحتياطي:",
-        "backup_yes": "جاهز ومحفوظ",
-        "backup_no": "لا يوجد نسخة",
-        "explorer_status": "مستكشف Windows:",
-        "explorer_active": "يعمل",
-        "app_ver": "إصدار البرنامج:",
-        "update_status": "حالة التحديث:",
-        "update_latest": "محدث بالكامل",
-        "update_chk": "تحقق من التحديثات",
         "item_title": "العناصر",
         "schemes_title": "المخططات الجاهزة",
-        "scheme_select": "-- اختر نطاقاً جاهزاً --",
+        "scheme_select": "-- اختر مخططاً جاهزاً --",
         "btn_save_as": "حفظ باسم",
         "btn_delete": "حذف",
         "btn_open_file": "فتح ملف",
@@ -53,13 +94,19 @@ TRANSLATIONS = {
         "btn_restart_explorer": "إعادة تشغيل المستكشف",
         "btn_update": "تحديث",
         "btn_exit": "خروج",
-        "msg_confirm_restore": "هل أنت متأكد من استعادة إعدادات النظام الأصلية؟ سيتم إرجاع الألوان المحفوظة في النسخة الاحتياطية.",
-        "msg_confirm_restart": "هل تريد إعادة تشغيل مستكشف Windows الآن لتطبيق التغييرات فوراً؟",
+        "update_chk": "تحقق من التحديثات",
+        "admin_yes": "مسؤول (Admin)",
+        "admin_no": "مستخدم عادي",
+        "backup_yes": "جاهز ومحفوظ",
+        "backup_no": "لا يوجد نسخة",
+        "explorer_active": "يعمل",
+        "update_latest": "محدث بالكامل",
+        "msg_confirm_restore": "هل أنت متأكد من استعادة النسخة الاحتياطية الأصلية (الألوان والخطوط المدعومة)؟",
+        "msg_confirm_restart": "هل تريد إعادة تشغيل مستكشف Windows الآن؟",
         "msg_restart_success": "تم إعادة تشغيل مستكشف Windows بنجاح.",
-        "msg_apply_success": "تم حفظ وتطبيق التعديلات المدعومة. قد تحتاج بعض العناصر لتسجيل الخروج أو إعادة التشغيل.",
         "msg_scheme_saved": "تم حفظ المخطط بنجاح باسم: ",
         "msg_scheme_deleted": "تم حذف المخطط.",
-        "msg_update_check": "البرنامج محدث بالكامل (الإصدار 1.0.0). لا تتوفر تحديثات جديدة حالياً.",
+        "msg_update_check": "البرنامج محدث بالكامل (الإصدار 1.1.0). لا تتوفر تحديثات جديدة.",
         "items": [
             "سطح المكتب",
             "شريط العنوان النشط",
@@ -79,28 +126,12 @@ TRANSLATIONS = {
     },
     "en": {
         "title": "Win Font Control 10/11",
-        "subtitle": "Windows Appearance & Font Customization",
+        "subtitle": "Windows Appearance & Font Customization (Real Engine)",
         "free_badge": "FREE FULL VERSION",
         "lang_btn": "العربية",
         "theme_light": "Light Mode",
         "theme_dark": "Dark Mode",
         "sys_info_title": "System Information",
-        "os_name": "OS Name:",
-        "os_ver": "Version:",
-        "os_build": "Build:",
-        "arch": "Architecture:",
-        "admin_status": "Admin Status:",
-        "admin_yes": "Administrator",
-        "admin_no": "Standard User",
-        "backup_status": "Backup Status:",
-        "backup_yes": "Saved & Intact",
-        "backup_no": "No Backup Found",
-        "explorer_status": "Windows Explorer:",
-        "explorer_active": "Running",
-        "app_ver": "App Version:",
-        "update_status": "Updates:",
-        "update_latest": "Up to date",
-        "update_chk": "Check Updates",
         "item_title": "Items",
         "schemes_title": "Schemes",
         "scheme_select": "-- Select Preset Scheme --",
@@ -116,13 +147,19 @@ TRANSLATIONS = {
         "btn_restart_explorer": "Restart Explorer",
         "btn_update": "Update",
         "btn_exit": "Exit",
-        "msg_confirm_restore": "Restore original Windows appearance colors from your backup?",
-        "msg_confirm_restart": "Restart Windows Explorer now to refresh the shell?",
+        "update_chk": "Check Updates",
+        "admin_yes": "Administrator",
+        "admin_no": "Standard User",
+        "backup_yes": "Saved & Intact",
+        "backup_no": "No Backup Found",
+        "explorer_active": "Running",
+        "update_latest": "Up to date",
+        "msg_confirm_restore": "Restore original backup (supported colors and fonts)?",
+        "msg_confirm_restart": "Restart Windows Explorer now?",
         "msg_restart_success": "Windows Explorer restarted successfully.",
-        "msg_apply_success": "Supported changes applied. Some elements require sign-out or reboot.",
         "msg_scheme_saved": "Scheme saved as: ",
         "msg_scheme_deleted": "Scheme deleted.",
-        "msg_update_check": "You are on version 1.0.0. No updates available.",
+        "msg_update_check": "You are on version 1.1.0. No updates available.",
         "items": [
             "Desktop",
             "Active Title Bar",
@@ -144,9 +181,20 @@ TRANSLATIONS = {
 
 
 # ----------------------------------------------------------------------
-# 2. محرك النظام والتعديلات الفعلية (Windows Engine)
+# 3. محرك النظام الحقيقي (Registry + Win32 Metrics/Fonts + Backup)
 # ----------------------------------------------------------------------
 class WindowsSystemEngine:
+    COLOR_REG_MAP = {
+        1: "Desktop",
+        2: "ActiveTitle",
+        3: "InactiveTitle",
+        4: "Menu",
+        5: "Window",
+        13: "Hilight",
+        15: "ButtonFace",
+        24: "InfoWindow",
+    }
+
     def __init__(self):
         self.app_data_dir = Path(os.getenv("APPDATA", ".")) / "WinFontControl10_11"
         self.backup_dir = self.app_data_dir / "backups"
@@ -173,28 +221,101 @@ class WindowsSystemEngine:
             "explorer_running": True,
         }
 
-    def write_registry_value(self, key_path, value_name, value, val_type=winreg.REG_SZ, hive=winreg.HKEY_CURRENT_USER):
+    def _read_reg_dict(self, hive, subkey):
+        data = {}
         try:
-            with winreg.CreateKeyEx(hive, key_path, 0, winreg.KEY_SET_VALUE) as key:
-                winreg.SetValueEx(key, value_name, 0, val_type, value)
-                return True
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as key:
+                count = winreg.QueryInfoKey(key)[1]
+                for i in range(count):
+                    name, val, vtype = winreg.EnumValue(key, i)
+                    data[name] = {"value": val, "type": vtype}
         except Exception:
-            return False
+            pass
+        return data
+
+    def _write_reg_value(self, hive, subkey, name, value, val_type=winreg.REG_SZ):
+        try:
+            with winreg.CreateKeyEx(hive, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, name, 0, val_type, value)
+                return True, ""
+        except PermissionError:
+            return False, "يتطلب صلاحيات المسؤول (Access Denied)"
+        except Exception as exc:
+            return False, str(exc)
+
+    def _get_non_client_metrics(self):
+        ncm = NONCLIENTMETRICSW()
+        ncm.cbSize = ctypes.sizeof(NONCLIENTMETRICSW)
+        ok = ctypes.windll.user32.SystemParametersInfoW(
+            SPI_GETNONCLIENTMETRICS, ncm.cbSize, ctypes.byref(ncm), 0
+        )
+        return ncm if ok else None
+
+    def _get_icon_font(self):
+        lf = LOGFONTW()
+        ok = ctypes.windll.user32.SystemParametersInfoW(
+            SPI_GETICONTITLELOGFONT, ctypes.sizeof(LOGFONTW), ctypes.byref(lf), 0
+        )
+        return lf if ok else None
+
+    @staticmethod
+    def _logfont_to_dict(lf):
+        return {
+            "lfHeight": int(lf.lfHeight),
+            "lfWeight": int(lf.lfWeight),
+            "lfItalic": int(lf.lfItalic),
+            "lfCharSet": int(lf.lfCharSet),
+            "lfFaceName": str(lf.lfFaceName),
+        }
+
+    @staticmethod
+    def _apply_dict_to_logfont(lf, spec):
+        font_name = (spec.get("font") or "Segoe UI")[: LF_FACESIZE - 1]
+        size_pt = max(6, min(72, int(spec.get("size", 11))))
+        dpi = 96
+        try:
+            hdc = ctypes.windll.user32.GetDC(0)
+            if hdc:
+                dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88) or 96
+                ctypes.windll.user32.ReleaseDC(0, hdc)
+        except Exception:
+            pass
+        lf.lfHeight = -int(round(size_pt * dpi / 72.0))
+        lf.lfWeight = 700 if spec.get("bold") else 400
+        lf.lfItalic = 1 if spec.get("italic") else 0
+        lf.lfFaceName = font_name
 
     def create_original_backup_if_needed(self):
         if self.original_backup_file.exists():
             return
-        snapshot = {
-            "timestamp": datetime.datetime.now().isoformat(),
-            "colors": {},
-        }
+        colors_api = {}
         for i in range(31):
             try:
-                snapshot["colors"][str(i)] = int(ctypes.windll.user32.GetSysColor(i))
+                colors_api[str(i)] = int(ctypes.windll.user32.GetSysColor(i))
             except Exception:
                 pass
+
+        ncm = self._get_non_client_metrics()
+        icon_lf = self._get_icon_font()
+        snapshot = {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "colors_api": colors_api,
+            "reg_colors": self._read_reg_dict(winreg.HKEY_CURRENT_USER, r"Control Panel\Colors"),
+            "reg_metrics": self._read_reg_dict(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop\WindowMetrics"),
+            "reg_font_substitutes_hkcu": self._read_reg_dict(
+                winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes"
+            ),
+            "metrics": {
+                "caption": self._logfont_to_dict(ncm.lfCaptionFont) if ncm else None,
+                "smcaption": self._logfont_to_dict(ncm.lfSmCaptionFont) if ncm else None,
+                "menu": self._logfont_to_dict(ncm.lfMenuFont) if ncm else None,
+                "message": self._logfont_to_dict(ncm.lfMessageFont) if ncm else None,
+                "status": self._logfont_to_dict(ncm.lfStatusFont) if ncm else None,
+                "icon": self._logfont_to_dict(icon_lf) if icon_lf else None,
+            },
+        }
         with open(self.original_backup_file, "w", encoding="utf-8") as f:
-            json.dump(snapshot, f, indent=4)
+            json.dump(snapshot, f, indent=4, ensure_ascii=False)
 
     @staticmethod
     def _hex_to_rgb(hex_col):
@@ -203,70 +324,177 @@ class WindowsSystemEngine:
             hex_col = "0078D7"
         return int(hex_col[0:2], 16), int(hex_col[2:4], 16), int(hex_col[4:6], 16)
 
-    def apply_settings(self, settings):
+    def apply_settings(self, settings, apply_modern_title=False):
         self.create_original_backup_if_needed()
+        report = {"applied": [], "reboot_required": [], "unsupported": []}
 
-        mapping = {
-            "سطح المكتب": (1, "Desktop", "#0078D7"),
-            "شريط العنوان النشط": (2, "ActiveTitle", "#0078D7"),
-            "شريط العنوان غير النشط": (3, "InactiveTitle", "#767676"),
-            "القوائم": (4, "Menu", "#F0F0F0"),
-            "النافذة": (5, "Window", "#FFFFFF"),
-            "العناصر المحددة": (13, "Hilight", "#0078D7"),
-            "الأزرار والكائنات ثلاثية الأبعاد": (15, "ButtonFace", "#E1E1E1"),
-            "التعليمات / التلميحات": (24, "InfoWindow", "#FFFFE1"),
+        # 1. الألوان الكلاسيكية عبر Registry + SetSysColors
+        color_mapping = {
+            "سطح المكتب": 1,
+            "شريط العنوان النشط": 2,
+            "شريط العنوان غير النشط": 3,
+            "القوائم": 4,
+            "النافذة": 5,
+            "العناصر المحددة": 13,
+            "الأزرار والكائنات ثلاثية الأبعاد": 15,
+            "التعليمات / التلميحات": 24,
         }
+        sys_indices = []
+        sys_colors = []
+        reg_ok = 0
+        for ar_name, sys_idx in color_mapping.items():
+            r, g, b = self._hex_to_rgb(settings.get(ar_name, {}).get("color1", "#0078D7"))
+            sys_indices.append(sys_idx)
+            sys_colors.append(r | (g << 8) | (b << 16))
+            ok, _err = self._write_reg_value(
+                winreg.HKEY_CURRENT_USER, r"Control Panel\Colors", self.COLOR_REG_MAP[sys_idx], f"{r} {g} {b}"
+            )
+            if ok:
+                reg_ok += 1
 
-        color_elements = []
-        color_values = []
-
-        for ar_name, (sys_idx, reg_name, fallback) in mapping.items():
-            hex_col = settings.get(ar_name, {}).get("color1", fallback)
-            r, g, b = self._hex_to_rgb(hex_col)
-            color_elements.append(sys_idx)
-            color_values.append(r | (g << 8) | (b << 16))
-            self.write_registry_value(r"Control Panel\Colors", reg_name, f"{r} {g} {b}")
-
-        if color_elements:
+        if sys_indices:
             try:
                 ctypes.windll.user32.SetSysColors(
-                    len(color_elements),
-                    (ctypes.c_int * len(color_elements))(*color_elements),
-                    (ctypes.c_uint * len(color_values))(*color_values),
+                    len(sys_indices),
+                    (ctypes.c_int * len(sys_indices))(*sys_indices),
+                    (ctypes.c_uint * len(sys_colors))(*sys_colors),
                 )
-            except Exception:
-                pass
+                report["applied"].append(f"تحديث ألوان النظام (Registry: {reg_ok}/{len(sys_indices)})")
+            except Exception as exc:
+                report["unsupported"].append(f"SetSysColors: {exc}")
 
+        # 2. خطوط النظام عبر SystemParametersInfoW (NONCLIENTMETRICS + ICON)
+        ncm = self._get_non_client_metrics()
+        if ncm:
+            item_to_lf = {
+                "شريط العنوان النشط": ncm.lfCaptionFont,
+                "عنوان النوافذ الصغيرة": ncm.lfSmCaptionFont,
+                "القوائم": ncm.lfMenuFont,
+                "مربع الرسائل": ncm.lfMessageFont,
+                "التعليمات / التلميحات": ncm.lfStatusFont,
+            }
+            for ar_name, lf_struct in item_to_lf.items():
+                if ar_name in settings:
+                    self._apply_dict_to_logfont(lf_struct, settings[ar_name])
+            ok_ncm = ctypes.windll.user32.SystemParametersInfoW(
+                SPI_SETNONCLIENTMETRICS,
+                ncm.cbSize,
+                ctypes.byref(ncm),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            )
+            if ok_ncm:
+                report["applied"].append("تحديث خطوط النوافذ والقوائم والرسائل (NONCLIENTMETRICS)")
+                report["reboot_required"].append("تسجيل الخروج أو إعادة التشغيل لتظهر الخطوط في كل التطبيقات")
+            else:
+                report["unsupported"].append("SystemParametersInfoW رفض تعديل NONCLIENTMETRICS في هذا الإصدار")
+
+        icon_lf = self._get_icon_font()
+        if icon_lf and "سطح المكتب" in settings:
+            self._apply_dict_to_logfont(icon_lf, settings["سطح المكتب"])
+            ok_icon = ctypes.windll.user32.SystemParametersInfoW(
+                SPI_SETICONTITLELOGFONT,
+                ctypes.sizeof(LOGFONTW),
+                ctypes.byref(icon_lf),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            )
+            if ok_icon:
+                report["applied"].append("تحديث خط أيقونات سطح المكتب")
+
+        # 3. FontSubstitutes لـ Segoe UI (يتطلب Admin لـ HKLM غالباً)
+        chosen_font = settings.get("شريط العنوان النشط", {}).get("font", "Segoe UI")
+        if chosen_font and chosen_font != "Segoe UI":
+            ok_hklm, err_hklm = self._write_reg_value(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
+                "Segoe UI",
+                chosen_font,
+            )
+            if ok_hklm:
+                report["applied"].append(f"FontSubstitutes (HKLM): Segoe UI -> {chosen_font}")
+                report["reboot_required"].append("إعادة تشغيل النظام مطلوبة لتفعيل FontSubstitutes")
+            else:
+                report["unsupported"].append(f"FontSubstitutes (HKLM): {err_hklm}")
+
+        # 4. شريط العنوان الحديث في Windows 10/11 (DWM)
+        if apply_modern_title:
+            ok_dwm, err_dwm = self._write_reg_value(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\DWM",
+                "ColorPrevalence",
+                1,
+                winreg.REG_DWORD,
+            )
+            if ok_dwm:
+                report["applied"].append("تفعيل ColorPrevalence لشريط العنوان الحديث (DWM)")
+            else:
+                report["unsupported"].append(f"DWM ColorPrevalence: {err_dwm}")
+
+        # 5. إشعار النظام
         try:
-            HWND_BROADCAST = 0xFFFF
-            WM_SETTINGCHANGE = 0x001A
             ctypes.windll.user32.SendMessageTimeoutW(
-                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", 0x0002, 5000, None
+                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", SMTO_ABORTIFHUNG, 5000, None
             )
         except Exception:
             pass
-        return True
+
+        return report
 
     def restore_original(self):
         if not self.original_backup_file.exists():
-            return False
+            return False, "لا توجد نسخة احتياطية أصلية."
         try:
             with open(self.original_backup_file, "r", encoding="utf-8") as f:
                 snapshot = json.load(f)
-            elements = []
-            values = []
-            for k, v in snapshot.get("colors", {}).items():
-                elements.append(int(k))
-                values.append(int(v))
-            if elements:
-                ctypes.windll.user32.SetSysColors(
-                    len(elements),
-                    (ctypes.c_int * len(elements))(*elements),
-                    (ctypes.c_uint * len(values))(*values),
+
+            # استعادة مفاتيح ألوان Registry
+            for name, meta in snapshot.get("reg_colors", {}).items():
+                self._write_reg_value(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Control Panel\Colors",
+                    name,
+                    meta.get("value", ""),
+                    meta.get("type", winreg.REG_SZ),
                 )
-            return True
-        except Exception:
-            return False
+
+            # استعادة SetSysColors
+            colors_api = snapshot.get("colors_api", {})
+            if colors_api:
+                idx_list = [int(k) for k in colors_api.keys()]
+                val_list = [int(v) for v in colors_api.values()]
+                ctypes.windll.user32.SetSysColors(
+                    len(idx_list),
+                    (ctypes.c_int * len(idx_list))(*idx_list),
+                    (ctypes.c_uint * len(val_list))(*val_list),
+                )
+
+            # استعادة NONCLIENTMETRICS
+            metrics = snapshot.get("metrics", {})
+            ncm = self._get_non_client_metrics()
+            if ncm and metrics.get("caption"):
+                for key, target in [
+                    ("caption", ncm.lfCaptionFont),
+                    ("smcaption", ncm.lfSmCaptionFont),
+                    ("menu", ncm.lfMenuFont),
+                    ("message", ncm.lfMessageFont),
+                    ("status", ncm.lfStatusFont),
+                ]:
+                    spec = metrics.get(key)
+                    if spec:
+                        target.lfHeight = spec["lfHeight"]
+                        target.lfWeight = spec["lfWeight"]
+                        target.lfItalic = spec["lfItalic"]
+                        target.lfCharSet = spec["lfCharSet"]
+                        target.lfFaceName = (spec["lfFaceName"] or "Segoe UI")[: LF_FACESIZE - 1]
+                ctypes.windll.user32.SystemParametersInfoW(
+                    SPI_SETNONCLIENTMETRICS,
+                    ncm.cbSize,
+                    ctypes.byref(ncm),
+                    SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+                )
+
+            return True, "تمت استعادة النسخة الاحتياطية الأصلية بنجاح."
+        except Exception as exc:
+            return False, f"فشلت الاستعادة: {exc}"
 
     def restart_explorer(self):
         try:
@@ -278,7 +506,7 @@ class WindowsSystemEngine:
 
 
 # ----------------------------------------------------------------------
-# 3. واجهة المستخدم الرسومية (GUI Presentation Layer)
+# 4. واجهة المستخدم الرسومية (GUI Presentation Layer)
 # ----------------------------------------------------------------------
 class WinFontControlApp:
     def __init__(self, root):
@@ -318,11 +546,7 @@ class WinFontControlApp:
         self.style.theme_use("clam")
 
     def apply_theme(self):
-        if self.theme == "dark":
-            bg_main, bg_card = "#0B111E", "#162032"
-        else:
-            bg_main, bg_card = "#F0F4F8", "#FFFFFF"
-
+        bg_main, bg_card = ("#0B111E", "#162032") if self.theme == "dark" else ("#F0F4F8", "#FFFFFF")
         self.root.configure(bg=bg_main)
         for frame in (
             self.header_frame,
@@ -333,7 +557,7 @@ class WinFontControlApp:
             self.editor_frame,
             self.footer_frame,
         ):
-            frame.configure(bg=bg_card if frame is not self.main_content and frame is not self.center_panel else bg_main)
+            frame.configure(bg=bg_card if frame not in (self.main_content, self.center_panel) else bg_main)
         self.draw_live_preview()
 
     def create_widgets(self):
@@ -504,37 +728,37 @@ class WinFontControlApp:
 
     def update_ui_texts(self):
         t = TRANSLATIONS[self.lang]
-        self.title_lbl.config(text=t["title"])
-        self.subtitle_lbl.config(text=t["subtitle"])
-        self.free_badge.config(text=t["free_badge"])
-        self.lang_btn.config(text=t["lang_btn"])
+        for attr, key in [
+            (self.title_lbl, "title"),
+            (self.subtitle_lbl, "subtitle"),
+            (self.free_badge, "free_badge"),
+            (self.lang_btn, "lang_btn"),
+            (self.items_title_lbl, "item_title"),
+            (self.schemes_lbl, "schemes_title"),
+            (self.btn_save_scheme, "btn_save_as"),
+            (self.btn_del_scheme, "btn_delete"),
+            (self.btn_open_scheme, "btn_open_file"),
+            (self.btn_share_scheme, "btn_share_file"),
+            (self.preview_lbl, "preview_title"),
+            (self.sys_info_title, "sys_info_title"),
+            (self.btn_chk_update, "update_chk"),
+            (self.chk_modern_title, "cb_apply_modern"),
+            (self.btn_apply, "btn_apply"),
+            (self.btn_restore, "btn_restore"),
+            (self.btn_restart_explorer, "btn_restart_explorer"),
+            (self.btn_update, "btn_update"),
+            (self.btn_exit, "btn_exit"),
+        ]:
+            attr.config(text=t[key])
         self.theme_btn.config(text=t["theme_light"] if self.theme == "dark" else t["theme_dark"])
-        self.items_title_lbl.config(text=t["item_title"])
-        self.schemes_lbl.config(text=t["schemes_title"])
         self.scheme_combo.set(t["scheme_select"])
-        self.btn_save_scheme.config(text=t["btn_save_as"])
-        self.btn_del_scheme.config(text=t["btn_delete"])
-        self.btn_open_scheme.config(text=t["btn_open_file"])
-        self.btn_share_scheme.config(text=t["btn_share_file"])
-        self.preview_lbl.config(text=t["preview_title"])
-        self.sys_info_title.config(text=t["sys_info_title"])
-        self.btn_chk_update.config(text=t["update_chk"])
-        self.chk_modern_title.config(text=t["cb_apply_modern"])
-        self.btn_apply.config(text=t["btn_apply"])
-        self.btn_restore.config(text=t["btn_restore"])
-        self.btn_restart_explorer.config(text=t["btn_restart_explorer"])
-        self.btn_update.config(text=t["btn_update"])
-        self.btn_exit.config(text=t["btn_exit"])
 
         self.items_listbox.delete(0, "end")
         for item in t["items"]:
             self.items_listbox.insert("end", f"  •  {item}")
 
         ar_items = TRANSLATIONS["ar"]["items"]
-        try:
-            idx = ar_items.index(self.selected_item)
-        except ValueError:
-            idx = 1
+        idx = ar_items.index(self.selected_item) if self.selected_item in ar_items else 1
         self.items_listbox.selection_set(idx)
         self.load_item_properties(ar_items[idx])
         self.load_system_info()
@@ -549,7 +773,7 @@ class WinFontControlApp:
         self.sys_labels["admin_status"].config(text=t["admin_yes"] if info["is_admin"] else t["admin_no"], fg="#00FF66" if info["is_admin"] else "#FFAA00")
         self.sys_labels["backup_status"].config(text=t["backup_yes"] if info["has_backup"] else t["backup_no"], fg="#00FF66" if info["has_backup"] else "#FFAA00")
         self.sys_labels["explorer_status"].config(text=t["explorer_active"], fg="#00FF66")
-        self.sys_labels["app_ver"].config(text="1.0.0")
+        self.sys_labels["app_ver"].config(text="1.1.0")
         self.sys_labels["update_status"].config(text=t["update_latest"], fg="#00FF66")
 
     def load_item_properties(self, ar_item_name):
@@ -557,8 +781,7 @@ class WinFontControlApp:
         t = TRANSLATIONS[self.lang]
         ar_items = TRANSLATIONS["ar"]["items"]
         idx = ar_items.index(ar_item_name) if ar_item_name in ar_items else 0
-        display_name = t["items"][idx]
-        self.editor_header.config(text=t["editor_title"] + display_name)
+        self.editor_header.config(text=t["editor_title"] + t["items"][idx])
 
         vals = self.current_settings.get(ar_item_name, {})
         families = self.font_family_combo["values"]
@@ -576,8 +799,7 @@ class WinFontControlApp:
     def on_item_selected(self, _event):
         sel = self.items_listbox.curselection()
         if sel:
-            ar_item_name = TRANSLATIONS["ar"]["items"][sel[0]]
-            self.load_item_properties(ar_item_name)
+            self.load_item_properties(TRANSLATIONS["ar"]["items"][sel[0]])
             self.draw_live_preview()
 
     def on_editor_change(self, _event=None):
@@ -595,12 +817,9 @@ class WinFontControlApp:
     def pick_color(self, num):
         _rgb, col = colorchooser.askcolor(title=f"Color {num}")
         if col:
-            if num == 1:
-                self.color1_btn.config(bg=col)
-                self.current_settings[self.selected_item]["color1"] = col
-            else:
-                self.color2_btn.config(bg=col)
-                self.current_settings[self.selected_item]["color2"] = col
+            key = "color1" if num == 1 else "color2"
+            (self.color1_btn if num == 1 else self.color2_btn).config(bg=col)
+            self.current_settings[self.selected_item][key] = col
             self.draw_live_preview()
 
     def choose_picture(self):
@@ -620,24 +839,16 @@ class WinFontControlApp:
         if w < 100:
             w, h = 600, 320
 
-        col_desktop = self.current_settings.get("سطح المكتب", {}).get("color1", "#0B1D3A")
-        col_active_title = self.current_settings.get("شريط العنوان النشط", {}).get("color1", "#0078D7")
-        col_inactive_title = self.current_settings.get("شريط العنوان غير النشط", {}).get("color1", "#445566")
-        col_menu = self.current_settings.get("القوائم", {}).get("color1", "#F0F0F0")
-        col_window = self.current_settings.get("النافذة", {}).get("color1", "#FFFFFF")
-        col_msgbox = self.current_settings.get("مربع الرسائل", {}).get("color1", "#EBF3FB")
-        col_tooltip = self.current_settings.get("التعليمات / التلميحات", {}).get("color1", "#FFFFE1")
-        col_btn = self.current_settings.get("الأزرار والكائنات ثلاثية الأبعاد", {}).get("color1", "#0078D7")
-
-        canvas.create_rectangle(0, 0, w, h, fill=col_desktop, outline="")
-        canvas.create_rectangle(120, 35, 350, 145, fill=col_window, outline="#555555")
-        canvas.create_rectangle(120, 35, 350, 59, fill=col_inactive_title, outline="")
-        canvas.create_rectangle(180, 80, 420, 230, fill=col_window, outline="#005A9E", width=2)
-        canvas.create_rectangle(180, 80, 420, 106, fill=col_active_title, outline="")
-        canvas.create_rectangle(181, 107, 419, 128, fill=col_menu, outline="")
-        canvas.create_rectangle(210, 132, 390, 217, fill=col_msgbox, outline="#0078D7")
-        canvas.create_rectangle(270, 190, 330, 210, fill=col_btn, outline="#005A9E")
-        canvas.create_rectangle(340, 195, 410, 215, fill=col_tooltip, outline="#999999")
+        get_c = lambda k, d: self.current_settings.get(k, {}).get("color1", d)
+        canvas.create_rectangle(0, 0, w, h, fill=get_c("سطح المكتب", "#0B1D3A"), outline="")
+        canvas.create_rectangle(120, 35, 350, 145, fill=get_c("النافذة", "#FFFFFF"), outline="#555555")
+        canvas.create_rectangle(120, 35, 350, 59, fill=get_c("شريط العنوان غير النشط", "#445566"), outline="")
+        canvas.create_rectangle(180, 80, 420, 230, fill=get_c("النافذة", "#FFFFFF"), outline="#005A9E", width=2)
+        canvas.create_rectangle(180, 80, 420, 106, fill=get_c("شريط العنوان النشط", "#0078D7"), outline="")
+        canvas.create_rectangle(181, 107, 419, 128, fill=get_c("القوائم", "#F0F0F0"), outline="")
+        canvas.create_rectangle(210, 132, 390, 217, fill=get_c("مربع الرسائل", "#EBF3FB"), outline="#0078D7")
+        canvas.create_rectangle(270, 190, 330, 210, fill=get_c("الأزرار والكائنات ثلاثية الأبعاد", "#0078D7"), outline="#005A9E")
+        canvas.create_rectangle(340, 195, 410, 215, fill=get_c("التعليمات / التلميحات", "#FFFFE1"), outline="#999999")
         canvas.create_rectangle(0, h - 35, w, h, fill="#080E18", outline="")
 
     def on_preview_click(self, event):
@@ -656,19 +867,25 @@ class WinFontControlApp:
         self.update_ui_texts()
 
     def apply_changes(self):
-        t = TRANSLATIONS[self.lang]
-        if self.engine.apply_settings(self.current_settings):
-            messagebox.showinfo("Win Font Control", t["msg_apply_success"])
-            self.load_system_info()
+        report = self.engine.apply_settings(self.current_settings, self.modern_title_var.get())
+        self.load_system_info()
+        lines = ["تقرير التطبيق:"]
+        if report["applied"]:
+            lines.append("• تم التنفيذ: " + " | ".join(report["applied"]))
+        if report["reboot_required"]:
+            lines.append("• ملاحظة: " + " | ".join(report["reboot_required"]))
+        if report["unsupported"]:
+            lines.append("• غير مدعوم/مقيد: " + " | ".join(report["unsupported"]))
+        messagebox.showinfo("Win Font Control", "\n".join(lines))
 
     def restore_original(self):
         t = TRANSLATIONS[self.lang]
         if messagebox.askyesno("Win Font Control", t["msg_confirm_restore"]):
-            if self.engine.restore_original():
-                self.init_default_settings()
-                self.draw_live_preview()
-                self.load_system_info()
-                messagebox.showinfo("Win Font Control", t["msg_apply_success"])
+            ok, msg = self.engine.restore_original()
+            self.init_default_settings()
+            self.draw_live_preview()
+            self.load_system_info()
+            (messagebox.showinfo if ok else messagebox.showwarning)("Win Font Control", msg)
 
     def restart_explorer(self):
         t = TRANSLATIONS[self.lang]
@@ -700,8 +917,8 @@ class WinFontControlApp:
                     self.current_settings.update(data)
                     self.draw_live_preview()
                     self.load_item_properties(self.selected_item)
-            except Exception as e:
-                messagebox.showerror("Error", str(e))
+            except Exception as exc:
+                messagebox.showerror("Error", str(exc))
 
     def export_scheme(self):
         self.save_scheme()
